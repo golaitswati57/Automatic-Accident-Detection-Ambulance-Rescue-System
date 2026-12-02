@@ -1,39 +1,47 @@
-1.Project Name : Automatic Accident Detection and Ambulance Rescue System
+                            Automatic Accident Detection and Ambulance Rescue System
 
-2.Project Description This project aims to detect road accidents using sensors and notify emergency contacts through a GSM module with GPS location information.
+1. Project Description
+This project aims to detect road accidents using sensors and notify emergency contacts through a GSM module with GPS location information.
 
-3.Hardware Components
-  
-  Arduino UNO
-  Vibration Sensor
-  GPS Module
-  GSM Module (SIM800L)
-  ESP8266 Wi-Fi Module
-  Buzzer
-  Push Button
-  LCD Display
-  
-4.Software Components
+2. Hardware Components
+- Arduino UNO
+- Vibration Sensor
+- GPS Module
+- GSM Module (SIM800L)
+- ESP8266 Wi-Fi Module
+- Buzzer
+- Push Button
+- LCD Display
 
-  Arduino IDE 2: Used to write, compile and upload the Arduino C++ programs.
-  Embedded C++: Programming language used for Arduino UNO and ESP8266.
-  Arduino Libraries:
-  TinyGPSPlus – GPS data processing.
-  SoftwareSerial – Serial communication.
-  Wire – I2C communication.
-  LiquidCrystal_I2C – LCD display control.
-  ESP8266 Wi-Fi: Used to create a local Wi-Fi dashboard.
-  
-5.Technologies Used
+3. Software Components
+- Arduino IDE 2
+- Embedded C++ Programming
+- HTML – Dashboard structure
+- CSS – Dashboard styling
+- JavaScript – Dashboard functionality
+- TinyGPSPlus Library
+- SoftwareSerial Library
+- Wire Library
+- LiquidCrystal_I2C Library
+- ESP8266 Wi-Fi
+- GitHub – Source code management
 
-  Embedded C++ (Arduino)
-  Arduino IDE
-  GPS
-  GSM
-  Wi-Fi
-6.Project Features
+4. Technologies Used
+- Embedded C++ (Arduino)
+- Arduino IDE
+- GPS
+- GSM
+- Wi-Fi
 
-  Accident detection prototype
-GPS location tracking
-SMS alert functionality
-Local Wi-Fi dashboard
+5. Project Features
+- Accident detection prototype
+- GPS location tracking
+- SMS alert functionality
+- Local Wi-Fi dashboard
+
+6. Source Code
+- AccidentDetection.ino
+
+7. Project Status
+Prototype under development and testing.
+
