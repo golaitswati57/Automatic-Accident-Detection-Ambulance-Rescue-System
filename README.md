@@ -1,7 +1,6 @@
                             Automatic Accident Detection and Ambulance Rescue System
 
-1. Project Description
-This project aims to detect road accidents using sensors and notify emergency contacts through a GSM module with GPS location information.
+1. Project Description : This project aims to detect road accidents using sensors and notify emergency contacts through a GSM module with GPS location information.
 
 2. Hardware Components
 - Arduino UNO
