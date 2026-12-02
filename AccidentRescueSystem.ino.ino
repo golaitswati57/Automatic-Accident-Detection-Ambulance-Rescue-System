@@ -1,413 +1,164 @@
 
+#include <ESP8266WiFi.h>
+#include <WiFiClient.h>
+#include <ESP8266WebServer.h>
 #include <Wire.h>
-#include <SoftwareSerial.h>
-#include <TinyGPSPlus.h>
-#include <LiquidCrystal_I2C.h>
 
-// ---------------- PIN CONFIGURATION ----------------
+// ADXL345 I2C address is 0x53(83)
+#define Addr 0x53
 
-#define VIBRATION_PIN 2
-#define BUZZER_PIN 9
-#define BUTTON_PIN 12
+String mobile ="+919588679476";
 
-// GPS: Arduino RX, TX
-SoftwareSerial gpsSerial(4, 3);
+const uint8_t scl = 14; //D5
+const uint8_t sda = 2; //D4
 
-// GSM: Arduino RX, TX
-SoftwareSerial gsmSerial(7, 8);
+const char* ssid = "realme 6i";
+const char* password = "ashu2104";
+float xAccl, yAccl, zAccl;
 
-// ESP8266: Arduino RX, TX
-SoftwareSerial espSerial(10, 11);
+ESP8266WebServer server(80);
 
-TinyGPSPlus gps;
-
-// Change 0x27 to 0x3F if required
-LiquidCrystal_I2C lcd(0x27, 16, 2);
-
-
-const char PHONE_NUMBER[] = "+917507348037";
-
-// SW-420 commonly triggers LOW.
-// Change to HIGH if your module works oppositely.
-const int VIBRATION_ACTIVE = LOW;
-
-const float IMPACT_THRESHOLD = 2.5;
-
-const unsigned long CANCEL_TIME = 10000;
-
-// MPU6050 I2C address
-const byte MPU_ADDR = 0x68;
-
-// ---------------- SYSTEM VARIABLES ----------------
-
-bool accidentPending = false;
-bool alertSent = false;
-
-unsigned long detectionTime = 0;
-unsigned long resetButtonTime = 0;
-
-double latitude = 0;
-double longitude = 0;
-
-bool locationAvailable = false;
-
-
-// ---------------- MPU6050 INITIALIZATION ----------------
-
-void initializeMPU() {
-
-  // Wake up MPU6050
-  Wire.beginTransmission(MPU_ADDR);
-  Wire.write(0x6B);
-  Wire.write(0x00);
-  Wire.endTransmission();
-
-  // Set accelerometer range to +/- 8g
-  Wire.beginTransmission(MPU_ADDR);
-  Wire.write(0x1C);
-  Wire.write(0x10);
-  Wire.endTransmission();
-}
-
-
-// ---------------- READ ACCELERATION ----------------
-
-float readAcceleration() {
-
-  Wire.beginTransmission(MPU_ADDR);
-  Wire.write(0x3B);
-  Wire.endTransmission(false);
-
-  Wire.requestFrom(MPU_ADDR, 6, true);
-
-  if (Wire.available() < 6) {
-    return -1.0;
-  }
-
-  int16_t rawX = ((int16_t)Wire.read() << 8) | Wire.read();
-  int16_t rawY = ((int16_t)Wire.read() << 8) | Wire.read();
-  int16_t rawZ = ((int16_t)Wire.read() << 8) | Wire.read();
-
-  float x = rawX / 4096.0;
-  float y = rawY / 4096.0;
-  float z = rawZ / 4096.0;
-
-  return sqrt(x*x + y*y + z*z);
-}
-
-
-// ---------------- READ GPS ----------------
-
-void readGPS() {
-
-  gpsSerial.listen();
-
-  while (gpsSerial.available()) {
-    gps.encode(gpsSerial.read());
-  }
-
-  if (gps.location.isValid() &&
-      gps.location.age() < 10000) {
-
-    latitude = gps.location.lat();
-    longitude = gps.location.lng();
-
-    locationAvailable = true;
-  }
-  else {
-    locationAvailable = false;
-  }
-}
-
-
-// ---------------- LCD DISPLAY ----------------
-
-void showMessage(String line1, String line2) {
-
-  lcd.clear();
-
-  lcd.setCursor(0, 0);
-  lcd.print(line1);
-
-  lcd.setCursor(0, 1);
-  lcd.print(line2);
-}
-
-
-// ---------------- GSM RESPONSE ----------------
-
-bool waitForGSM(const char *expected,
-                unsigned long timeout) {
-
-  String response = "";
-  unsigned long start = millis();
-
-  while (millis() - start < timeout) {
-
-    while (gsmSerial.available()) {
-
-      char c = gsmSerial.read();
-      response += c;
-
-      if (response.indexOf(expected) >= 0) {
-        return true;
-      }
-
-      if (response.indexOf("ERROR") >= 0) {
-        return false;
-      }
-    }
-  }
-
-  return false;
-}
-
-
-bool sendGSMCommand(const char *command,
-                    const char *expected) {
-
-  gsmSerial.println(command);
-
-  return waitForGSM(expected, 3000);
-}
-
-
-// ---------------- SEND SMS ----------------
-
-bool sendEmergencySMS() {
-
-  gsmSerial.listen();
-  delay(300);
-
-  if (!sendGSMCommand("AT", "OK")) {
-    Serial.println("GSM not responding");
-    gpsSerial.listen();
-    return false;
-  }
-
-  if (!sendGSMCommand("AT+CMGF=1", "OK")) {
-    Serial.println("SMS mode failed");
-    gpsSerial.listen();
-    return false;
-  }
-
-  gsmSerial.print("AT+CMGS=\"");
-  gsmSerial.print(PHONE_NUMBER);
-  gsmSerial.println("\"");
-
-  if (!waitForGSM(">", 5000)) {
-    Serial.println("SMS prompt not received");
-    gpsSerial.listen();
-    return false;
-  }
-
-  String message = "EMERGENCY: Possible vehicle accident!";
-
-  if (locationAvailable) {
-
-    message += "\nLatitude: ";
-    message += String(latitude, 6);
-
-    message += "\nLongitude: ";
-    message += String(longitude, 6);
-
-    message += "\nMap: https://maps.google.com/?q=";
-    message += String(latitude, 6);
-    message += ",";
-    message += String(longitude, 6);
-
-  } else {
-
-    message += "\nGPS location unavailable";
-  }
-
-  gsmSerial.print(message);
-  gsmSerial.write(26);  // Ctrl+Z
-
-  bool success = waitForGSM("+CMGS:", 15000);
-
-  if (success) {
-    Serial.println("SMS submitted successfully");
-  } else {
-    Serial.println("SMS submission failed");
-  }
-
-  gpsSerial.listen();
-
-  return success;
-}
-
-
-// ---------------- SEND DATA TO ESP8266 ----------------
-
-void sendToESP8266() {
-
-  espSerial.listen();
-  delay(200);
-
-  espSerial.print("ALERT,");
-
-  if (locationAvailable) {
-    espSerial.print(latitude, 6);
-    espSerial.print(",");
-    espSerial.println(longitude, 6);
-  }
-  else {
-    espSerial.println("0,0");
-  }
-
-  Serial.println("Alert data sent to ESP8266");
-
-  gpsSerial.listen();
-}
-
-
-// ---------------- ACCIDENT HANDLING ----------------
-
-void handleAccident() {
-
-  accidentPending = false;
-
-  digitalWrite(BUZZER_PIN, LOW);
-
-  readGPS();
-
-  showMessage("ACCIDENT ALERT", "Sending alerts");
-
-  Serial.println("Possible accident detected");
-
-  sendEmergencySMS();
-
-  sendToESP8266();
-
-  alertSent = true;
-
-  showMessage("Alert processed", "Check SMS/WiFi");
-
-  Serial.println("Alert processing completed");
-}
-
-
-// ---------------- SETUP ----------------
-
-void setup() {
-
+void handleroot()
+{
+  unsigned int data[6];
   Serial.begin(9600);
 
-  Wire.begin();
+  // Start I2C Transmission
+  Wire.beginTransmission(Addr);
+  // Select bandwidth rate register
+  Wire.write(0x2C);
+  // Normal mode, Output data rate = 100 Hz
+  Wire.write(0x0A);
+  // Stop I2C transmission
+  Wire.endTransmission();
 
-  gpsSerial.begin(9600);
-  gsmSerial.begin(9600);
-  espSerial.begin(9600);
+  // Start I2C Transmission
+  Wire.beginTransmission(Addr);
+  // Select power control register
+  Wire.write(0x2D);
+  // Auto-sleep disable
+  Wire.write(0x08);
+  // Stop I2C transmission
+  Wire.endTransmission();
 
-  pinMode(VIBRATION_PIN, INPUT_PULLUP);
-  pinMode(BUZZER_PIN, OUTPUT);
-  pinMode(BUTTON_PIN, INPUT_PULLUP);
+  // Start I2C Transmission
+  Wire.beginTransmission(Addr);
+  // Select data format register
+  Wire.write(0x31);
+  // Self test disabled, 4-wire interface, Full resolution, Range = +/-2g
+  Wire.write(0x08);
+  // Stop I2C transmission
+  Wire.endTransmission();
+  delay(300);
 
-  digitalWrite(BUZZER_PIN, LOW);
+  for (int i = 0; i < 6; i++)
+  {
+    // Start I2C Transmission
+    Wire.beginTransmission(Addr);
+    // Select data register
+    Wire.write((50 + i));
+    // Stop I2C transmission
+    Wire.endTransmission();
 
-  lcd.init();
-  lcd.backlight();
+    // Request 1 byte of data
+    Wire.requestFrom(Addr, 1);
 
-  initializeMPU();
-
-  gpsSerial.listen();
-
-  showMessage("Accident Rescue", "System Starting");
-
-  delay(1500);
-
-  showMessage("System Ready", "Monitoring...");
-
-  Serial.println("Accident Rescue System Started");
-}
-
-
-// ---------------- MAIN LOOP ----------------
-
-void loop() {
-
-  readGPS();
-
-  float acceleration = readAcceleration();
-
-  bool vibrationDetected =
-      (digitalRead(VIBRATION_PIN) == VIBRATION_ACTIVE);
-
-  bool impactDetected =
-      (acceleration >= IMPACT_THRESHOLD);
-
-  // Detect a possible accident
-  if (!alertSent &&
-      !accidentPending &&
-      (vibrationDetected || impactDetected)) {
-
-    accidentPending = true;
-
-    detectionTime = millis();
-
-    digitalWrite(BUZZER_PIN, HIGH);
-
-    showMessage("Possible Accident", "Press to cancel");
-
-    Serial.println("Possible accident detected");
-  }
-
-  // Cancellation countdown
-  if (accidentPending) {
-
-    if (digitalRead(BUTTON_PIN) == LOW) {
-
-      accidentPending = false;
-
-      digitalWrite(BUZZER_PIN, LOW);
-
-      showMessage("Alert Cancelled", "System Ready");
-
-      Serial.println("Alert cancelled");
-
-      delay(300);
-    }
-
-    else if (millis() - detectionTime >= CANCEL_TIME) {
-
-      handleAccident();
+    // Read 6 bytes of data
+    // xAccl lsb, xAccl msb, yAccl lsb, yAccl msb, zAccl lsb, zAccl msb
+    if (Wire.available() == 1)
+    {
+      data[i] = Wire.read();
     }
   }
 
-  // Hold button for 3 seconds to re-arm after an alert
-  if (alertSent) {
+  // Convert the data to 10-bits
+  int xAccl = (((data[1] & 0x03) * 256) + data[0]);
+  if (xAccl > 511)
+  {
+    xAccl -= 1024;
+  }
+  int yAccl = (((data[3] & 0x03) * 256) + data[2]);
+  if (yAccl > 511)
+  {
+    yAccl -= 1024;
+  }
+  int zAccl = (((data[5] & 0x03) * 256) + data[4]);
+  if (zAccl > 511)
+  {
+    zAccl -= 1024;
+  }
+  String a="";
 
-    if (digitalRead(BUTTON_PIN) == LOW) {
+  if(xAccl >= 5){
+    a = "Safe Zone";
+  }else
 
-      if (resetButtonTime == 0) {
-        resetButtonTime = millis();
-      }
-
-      if (millis() - resetButtonTime >= 3000) {
-
-        alertSent = false;
-        resetButtonTime = 0;
-
-        showMessage("System Ready", "Monitoring...");
-
-        Serial.println("System re-armed");
-      }
-
-    } else {
-
-      resetButtonTime = 0;
-    }
+   if(xAccl <= -50){
+     a = "Safe Zone";
+  }else{
+    a = "Accident Detected";
   }
 
-  delay(50);
+  // Output data to serial monitor
+  Serial.print("Acceleration in X-Axis : ");
+  Serial.println(xAccl);
+  Serial.print("Acceleration in Y-Axis : ");
+  Serial.println(yAccl);
+  Serial.print("Acceleration in Z-Axis : ");
+  Serial.println(zAccl);
+  delay(300);
+
+  // Output data to web server
+  server.sendContent
+  ("<html><head><meta http-equiv='refresh' content='3'</meta>"
+   "<h1 style=text-align:center;font-size:300%;color:blue;font-family:britannic bold;>Accident Detection System</h1>");
+  server.sendContent
+  ("<h3 style=text-align:center;font-family:tahoma;>Acceleration in X-Axis : " + String(xAccl));
+  server.sendContent
+  ("<h3 style=text-align:center;font-family:tahoma;>Acceleration in Y-Axis : " + String(yAccl));
+  server.sendContent
+  ("<h3 style=text-align:center;font-family:tahoma;>Acceleration in Z-Axis : " + String(zAccl));
+    server.sendContent
+  ("<h3 style=text-align:center;font-family:tahoma;>" + String(a));
+   server.sendContent
+  ("<br><br><a href='https://www.google.com/maps'><button style=background-color:green;font-family:tahoma;padding:10px>Track Location</button></a>");
+
+
+
+  
 }
-void setup() {
-  // put your setup code here, to run once:
 
+void setup()
+{
+  // Initialise I2C communication as MASTER
+  Wire.begin(sda, scl);
+  // Initialise serial communication, set baud rate = 115200
+  Serial.begin(115200);
+
+  // Connect to WiFi network
+  WiFi.begin(ssid, password);
+
+  // Wait for connection
+  while (WiFi.status() != WL_CONNECTED)
+  {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println("");
+  Serial.print("Connected to ");
+  Serial.println(ssid);
+
+  // Get the IP address of ESP8266
+  Serial.print("IP address: ");
+  Serial.println(WiFi.localIP());
+
+  // Start the server
+  server.on("/", handleroot);
+  server.begin();
+  Serial.println("HTTP server started");
 }
 
-void loop() {
-  // put your main code here, to run repeatedly:
-
+void loop()
+{
+  server.handleClient();
 }
